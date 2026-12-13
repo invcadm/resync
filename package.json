@@ -1,0 +1,10 @@
+{
+  "name": "resync-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/cli"],
+  "scripts": {
+    "crawl": "node crawler/crawl.mjs",
+    "test": "npm test -w resync-sh"
+  }
+}

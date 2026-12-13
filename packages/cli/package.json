@@ -1,0 +1,40 @@
+{
+  "name": "resync-sh",
+  "version": "0.1.0",
+  "description": "One catalog of skills, plugins and MCP servers for Claude Code, Codex and OpenCode — and an MCP server so your agent can find and install them itself.",
+  "type": "module",
+  "bin": {
+    "resync": "src/index.mjs"
+  },
+  "files": [
+    "src",
+    "index.json"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "prepack": "node -e \"const fs=require('fs');fs.copyFileSync('../../catalog/index.json','index.json');fs.copyFileSync('../../README.md','README.md')\""
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/invincibleadm-stack/resync.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://invincibleadm-stack.github.io/resync/",
+  "keywords": [
+    "mcp",
+    "claude-code",
+    "codex",
+    "opencode",
+    "skills",
+    "plugins",
+    "agents"
+  ]
+}
