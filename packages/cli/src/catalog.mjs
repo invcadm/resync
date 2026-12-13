@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const INDEX_URL = process.env.RESYNC_INDEX_URL || 'https://invincibleadm-stack.github.io/resync/index.json';
+export const INDEX_URL = process.env.RESYNC_INDEX_URL || 'https://invcadm.github.io/resync/index.json';
 export const resyncDir = () => join(homedir(), '.resync');
 const DAY = 24 * 60 * 60 * 1000;
 // Snapshot shipped in the npm package (prepack), or the repo's catalog when running from source.

@@ -24,10 +24,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/invincibleadm-stack/resync.git",
+    "url": "git+https://github.com/invcadm/resync.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://invincibleadm-stack.github.io/resync/",
+  "homepage": "https://invcadm.github.io/resync/",
   "keywords": [
     "mcp",
     "claude-code",
