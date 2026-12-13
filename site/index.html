@@ -179,7 +179,7 @@
       <kbd aria-hidden="true">/</kbd>
     </label>
     <div class="tabs" role="group" aria-label="Filter by kind" id="tabs"></div>
-    <div class="head" aria-hidden="true"><span>#</span><span>Name</span><span class="k">Kind</span><span class="r">Stars</span><span></span></div>
+    <div class="head" aria-hidden="true"><span>#</span><span>Name</span><span class="k">Kind</span><span class="r">Stars ↓</span><span></span></div>
     <ol id="list" aria-live="polite"><li class="empty">Loading catalog…</li></ol>
     <button class="more" id="more" hidden>Show more</button>
   </section>
@@ -207,7 +207,8 @@
   }
 
   function render() {
-    const hits = search(entries, $('q').value, { kind: kind || undefined, limit: shown + 1 });
+    // search() decides what matches; the site always ranks by stars (stable sort keeps relevance order on ties).
+    const hits = search(entries, $('q').value, { kind: kind || undefined, limit: Infinity }).sort((a, b) => b.stars - a.stars);
     $('more').hidden = hits.length <= shown;
     $('list').innerHTML = hits.slice(0, shown).map((e, i) => `<li class="row">
       <span class="rank">${i + 1}</span>
