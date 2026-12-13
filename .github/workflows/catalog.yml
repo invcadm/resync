@@ -23,7 +23,7 @@ jobs:
         run: |
           git config user.name github-actions && git config user.email github-actions@users.noreply.github.com
           git add catalog/index.json && git commit -m "catalog: nightly crawl" && git push || echo "no changes"
-      - run: mkdir dist && cp site/index.html packages/cli/src/search.mjs catalog/index.json dist/
+      - run: node crawler/build-site.mjs
       - uses: actions/upload-pages-artifact@v3
         with: { path: dist }
   deploy:

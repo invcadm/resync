@@ -95,6 +95,7 @@
   .more { display:block; margin:32px auto 0; background:none; border:1px solid #2e2e2e; color:var(--white); font:13px var(--mono); padding:10px 22px; border-radius:6px; cursor:pointer; }
   .more:hover { border-color:var(--white); }
   .empty { color:var(--faint); font:13px var(--mono); padding:48px 0; text-align:center; }
+  .status { color:var(--faint); font:12px var(--mono); margin:12px 0 0; min-height:1em; }
 
   footer { border-top:1px solid var(--line); padding:28px 0 56px; color:var(--faint); font:12px var(--mono); display:flex; justify-content:space-between; gap:24px; flex-wrap:wrap; }
   footer a { color:var(--dim); } footer a:hover { color:var(--white); }
@@ -186,6 +187,7 @@
       <kbd aria-hidden="true">/</kbd>
     </label>
     <div class="tabs" role="group" aria-label="Filter by kind" id="tabs"></div>
+    <p class="status" id="status" aria-live="polite"></p>
     <div class="head cols" aria-hidden="true"><span>#</span><span>Name</span><span class="c-kind">Kind</span><span class="c-upd r">Updated</span><span class="r">Stars</span></div>
     <ol id="list" aria-live="polite"><li class="empty">Loading catalog…</li></ol>
     <button class="more" id="more" hidden>Show more</button>
@@ -209,10 +211,10 @@
   const KIND_LABEL = { mcp: 'MCP', skill: 'skill', plugin: 'plugin' };
   const PER_REPO = 3, PAGE = 50;
   const COPY = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>';
-  let entries = [], kind = '', shown = PAGE, open = new Set();
+  let entries = [], counts = {}, kind = '', shown = PAGE, open = new Set();
 
   function tabs() {
-    const count = (k) => (k ? entries.filter((e) => e.kind === k).length : entries.length).toLocaleString();
+    const count = (k) => (counts[k || 'all'] || 0).toLocaleString();
     $('tabs').innerHTML = KINDS.map(([k, l]) => `<button data-kind="${k}" aria-pressed="${k === kind}">${l} (${count(k)})</button>`).join('');
   }
 
@@ -262,12 +264,18 @@
   document.addEventListener('keydown', (ev) => {
     if (ev.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { ev.preventDefault(); $('q').focus(); }
   });
-  try {
-    entries = (await (await fetch('./index.json')).json()).entries;
-    for (const e of entries) e.repo = srcLabel(e.source);
+  // top.json (the best of each kind) paints right away; catalog.json then swaps in everything for search.
+  async function load(file) {
+    const j = await (await fetch(file)).json();
+    counts = j.counts;
+    entries = j.rows.map(([id, kind, name, description, source, stars, updated]) => ({ id, kind, name, description, source, stars, updated, repo: srcLabel(source) }));
     tabs(); render();
   }
-  catch { $('list').innerHTML = '<li class="empty">Could not load the catalog.</li>'; }
+  try {
+    await load('./top.json');
+    $('status').textContent = `Loading all ${counts.all.toLocaleString()} entries for search…`;
+    load('./catalog.json').then(() => ($('status').textContent = ''), () => ($('status').textContent = 'Search covers top entries only (full catalog failed to load).'));
+  } catch { $('list').innerHTML = '<li class="empty">Could not load the catalog.</li>'; }
 </script>
 </body>
 </html>
