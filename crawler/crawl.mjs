@@ -90,11 +90,24 @@ export function frontmatter(md) {
 async function graphql(query) {
   for (let attempt = 0; attempt < 5; attempt++) {
     const res = await fetch('https://api.github.com/graphql', { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'user-agent': 'resync-crawler' }, body: JSON.stringify({ query }) }).catch(() => ({ ok: false }));
+    // GitHub gives up on heavy queries after ~10s; retrying the same query won't help, the caller splits it.
+    if (res.status === 502 || res.status === 504) throw new Error('timeout');
     const j = res.ok ? await res.json().catch(() => ({})) : {};
     if (j.data && !(j.errors || []).some((e) => e.type !== 'NOT_FOUND')) return j.data;
+    if ((j.errors || []).some((e) => /timeout|timed out/i.test(e.message))) throw new Error('timeout');
     await sleep(10000 * (attempt + 1));
   }
   throw new Error('GraphQL query kept failing');
+}
+// Query a batch; on a timeout retry each half, down to single items. An item that times out alone is skipped.
+export async function graphqlBatch(batch, build, use, q = graphql) {
+  try { use(await q(build(batch)), batch); return 0; }
+  catch (e) {
+    if (e.message !== 'timeout') throw e;
+    if (batch.length === 1) return 1;
+    const mid = batch.length >> 1;
+    return (await graphqlBatch(batch.slice(0, mid), build, use, q)) + (await graphqlBatch(batch.slice(mid), build, use, q));
+  }
 }
 const repoArg = (r) => { const [o, n] = r.split('/'); return `owner: ${JSON.stringify(o)}, name: ${JSON.stringify(n)}`; };
 const batchesOf = (xs, n) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
@@ -166,31 +179,35 @@ export async function crawlSkills(minStars = 10) {
   });
   console.log(`skill repos: ${repos.size}`);
 
-  // 1) stars + skill folders, 20 repos per query
+  // 1) stars + skill folders, 10 repos per query (huge monorepos make bigger batches time out)
   const found = []; // { repo, dir, stars, updated }
-  await poolStrict(batchesOf([...repos], 20), 2, async (batch) => {
-    const data = await graphql(`{${batch.map((r, i) => `r${i}: repository(${repoArg(r)}) { stargazerCount pushedAt
-      root: object(expression: "HEAD:") { ${TREE} } sk: object(expression: "HEAD:skills") { ${TREE} } csk: object(expression: "HEAD:.claude/skills") { ${TREE} } }`).join('\n')}}`);
-    batch.forEach((repo, i) => {
-      const d = data[`r${i}`];
-      if (!d || (d.stargazerCount < minStars && !popular.has(repo))) return;
-      for (const dir of new Set([...skillDirs(d), ...(extra.get(repo) || [])])) found.push({ repo, dir, stars: d.stargazerCount, updated: d.pushedAt });
-    });
+  let skipped = 0;
+  await poolStrict(batchesOf([...repos], 10), 4, async (batch) => {
+    skipped += await graphqlBatch(batch,
+      (b) => `{${b.map((r, i) => `r${i}: repository(${repoArg(r)}) { stargazerCount pushedAt
+        root: object(expression: "HEAD:") { ${TREE} } sk: object(expression: "HEAD:skills") { ${TREE} } csk: object(expression: "HEAD:.claude/skills") { ${TREE} } }`).join('\n')}}`,
+      (data, b) => b.forEach((repo, i) => {
+        const d = data[`r${i}`];
+        if (!d || (d.stargazerCount < minStars && !popular.has(repo))) return;
+        for (const dir of new Set([...skillDirs(d), ...(extra.get(repo) || [])])) found.push({ repo, dir, stars: d.stargazerCount, updated: d.pushedAt });
+      }));
   });
-  console.log(`skill folders: ${found.length}`);
+  console.log(`skill folders: ${found.length} (${skipped} repos skipped: GitHub timed out)`);
 
   // 2) read each SKILL.md's frontmatter, 40 files per query
   const entries = [];
-  await poolStrict(batchesOf(found, 40), 3, async (batch) => {
-    const data = await graphql(`{${batch.map((f, i) => `f${i}: repository(${repoArg(f.repo)}) { object(expression: ${JSON.stringify(`HEAD:${f.dir ? `${f.dir}/` : ''}SKILL.md`)}) { ... on Blob { text } } }`).join('\n')}}`);
-    batch.forEach((f, i) => {
-      const fm = frontmatter(data[`f${i}`]?.object?.text);
-      if (!fm.name || !fm.description) return;
-      entries.push({ id: `skill:${f.repo}/${fm.name}`, kind: 'skill', name: fm.name, description: fm.description.slice(0, 300),
-        source: `https://github.com/${f.repo}/tree/HEAD/${f.dir}`, tags: [], stars: f.stars, updated: f.updated, install: { repo: f.repo, path: f.dir } });
-    });
+  skipped = 0;
+  await poolStrict(batchesOf(found, 40), 4, async (batch) => {
+    skipped += await graphqlBatch(batch,
+      (b) => `{${b.map((f, i) => `f${i}: repository(${repoArg(f.repo)}) { object(expression: ${JSON.stringify(`HEAD:${f.dir ? `${f.dir}/` : ''}SKILL.md`)}) { ... on Blob { text } } }`).join('\n')}}`,
+      (data, b) => b.forEach((f, i) => {
+        const fm = frontmatter(data[`f${i}`]?.object?.text);
+        if (!fm.name || !fm.description) return;
+        entries.push({ id: `skill:${f.repo}/${fm.name}`, kind: 'skill', name: fm.name, description: fm.description.slice(0, 300),
+          source: `https://github.com/${f.repo}/tree/HEAD/${f.dir}`, tags: [], stars: f.stars, updated: f.updated, install: { repo: f.repo, path: f.dir } });
+      }));
   });
-  console.log(`skills: ${entries.length}`);
+  console.log(`skills: ${entries.length} (${skipped} files skipped: GitHub timed out)`);
   return entries;
 }
 

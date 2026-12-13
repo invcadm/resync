@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { curate, frontmatter, mapRegistryServer, sitemapRepos, skillDirs } from '../../../crawler/crawl.mjs';
+import { curate, frontmatter, graphqlBatch, mapRegistryServer, sitemapRepos, skillDirs } from '../../../crawler/crawl.mjs';
 import { AGENTS, launchable } from '../src/agents.mjs';
 import { mcpSpec, resolveInside, serverName } from '../src/install.mjs';
 import { search } from '../src/search.mjs';
@@ -107,4 +107,13 @@ test('crawler: curate keeps only the most-starred copy of a skill', () => {
 test('crawler: sitemapRepos reads owner/repo from skills.sh sitemap urls', () => {
   const xml = '<url><loc>https://www.skills.sh/vercel-labs/skills/find-skills</loc></url><url><loc>https://skills.sh/a.b/c-d/x</loc></url><url><loc>https://www.skills.sh/topic</loc></url>';
   assert.deepEqual(sitemapRepos(xml), ['vercel-labs/skills', 'a.b/c-d']);
+});
+
+test('crawler: graphqlBatch splits a timed-out batch and skips only the item that times out alone', async () => {
+  const fake = async (items) => { if (items.includes('huge')) throw new Error('timeout'); return items; };
+  const got = [];
+  const skipped = await graphqlBatch(['a', 'b', 'huge', 'c', 'd'], (b) => b, (data) => got.push(...data), fake);
+  assert.equal(skipped, 1);
+  assert.deepEqual(got.sort(), ['a', 'b', 'c', 'd']);
+  await assert.rejects(graphqlBatch(['a'], (b) => b, () => {}, async () => { throw new Error('auth'); }), /auth/);
 });
