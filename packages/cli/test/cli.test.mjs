@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { curate, frontmatter, mapRegistryServer } from '../../../crawler/crawl.mjs';
+import { curate, frontmatter, mapRegistryServer, sitemapRepos, skillDirs } from '../../../crawler/crawl.mjs';
 import { AGENTS, launchable } from '../src/agents.mjs';
 import { mcpSpec, resolveInside, serverName } from '../src/install.mjs';
 import { search } from '../src/search.mjs';
@@ -89,4 +89,22 @@ test('crawler: frontmatter', () => {
   assert.deepEqual(frontmatter('---\nname: pdf\ndescription: >\n  Fill forms\n  and more\n---\nbody'), { name: 'pdf', description: 'Fill forms and more' });
   assert.deepEqual(frontmatter('---\nname: "x"\ndescription: \'y\'\n---'), { name: 'x', description: 'y' });
   assert.deepEqual(frontmatter('no frontmatter'), {});
+});
+
+test('crawler: skillDirs finds root, top-level, skills/ and .claude/skills/ layouts', () => {
+  const dir = (name, kids) => ({ name, type: 'tree', object: { entries: kids.map((k) => ({ name: k })) } });
+  const data = { root: { entries: [{ name: 'SKILL.md', type: 'blob' }, dir('pdf', ['SKILL.md']), dir('docs', ['a.md'])] },
+    sk: { entries: [dir('xlsx', ['SKILL.md', 'scripts'])] }, csk: null };
+  assert.deepEqual(skillDirs(data), ['', 'pdf', 'skills/xlsx']);
+});
+
+test('crawler: curate keeps only the most-starred copy of a skill', () => {
+  const s = (id, stars, d = 'Fill PDF forms') => e(id, 'pdf', d, stars, 'skill');
+  const out = curate([s('skill:copy/a/pdf', 40), s('skill:orig/b/pdf', 900), s('skill:low/c/pdf', 3, 'other text')]).map((x) => x.id);
+  assert.deepEqual(out, ['skill:orig/b/pdf', 'skill:low/c/pdf']);
+});
+
+test('crawler: sitemapRepos reads owner/repo from skills.sh sitemap urls', () => {
+  const xml = '<url><loc>https://www.skills.sh/vercel-labs/skills/find-skills</loc></url><url><loc>https://skills.sh/a.b/c-d/x</loc></url><url><loc>https://www.skills.sh/topic</loc></url>';
+  assert.deepEqual(sitemapRepos(xml), ['vercel-labs/skills', 'a.b/c-d']);
 });

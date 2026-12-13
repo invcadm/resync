@@ -9,14 +9,14 @@ const gh = (path) => getJson(`https://api.github.com${path}`, { authorization: `
 
 async function getJson(url, headers = {}) {
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, { headers: { 'user-agent': 'resync-crawler', ...headers } });
+    const res = await fetch(url, { headers: { 'user-agent': 'resync-crawler', ...headers } }).catch(() => ({ ok: false, status: 0 })); // network blip: retry
     if (res.ok) return res.json();
     // GitHub code search allows ~10 req/min; back off on rate limits.
-    if ((res.status === 403 || res.status === 429) && attempt < 5) { await sleep(15000 * (attempt + 1)); continue; }
+    if ((res.status === 0 || res.status === 403 || res.status === 429 || res.status >= 500) && attempt < 5) { await sleep(15000 * (attempt + 1)); continue; }
     throw new Error(`${res.status} ${url}`);
   }
 }
-const getText = async (url) => { const r = await fetch(url); return r.ok ? r.text() : null; };
+const getText = async (url) => { const r = await fetch(url, { headers: { 'user-agent': 'resync-crawler' } }); return r.ok ? r.text() : null; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function pool(items, n, fn) {
@@ -85,24 +85,113 @@ export function frontmatter(md) {
   return out;
 }
 
+// GraphQL with retries. NOT_FOUND (deleted/renamed repo or path) is a normal per-field error;
+// anything else (rate limit, timeout) means retry, then throw so a partial crawl never ships.
+async function graphql(query) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const res = await fetch('https://api.github.com/graphql', { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'user-agent': 'resync-crawler' }, body: JSON.stringify({ query }) }).catch(() => ({ ok: false }));
+    const j = res.ok ? await res.json().catch(() => ({})) : {};
+    if (j.data && !(j.errors || []).some((e) => e.type !== 'NOT_FOUND')) return j.data;
+    await sleep(10000 * (attempt + 1));
+  }
+  throw new Error('GraphQL query kept failing');
+}
+const repoArg = (r) => { const [o, n] = r.split('/'); return `owner: ${JSON.stringify(o)}, name: ${JSON.stringify(n)}`; };
+const batchesOf = (xs, n) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
+async function poolStrict(items, n, fn) { // like pool, but one failure fails the crawl
+  let err; await pool(items, n, (x) => fn(x).catch((e) => { err = e; }));
+  if (err) throw err;
+}
+
+const SKILL_TOPICS = ['agent-skills', 'claude-skills', 'claude-code-skills', 'agent-skill', 'skill-md', 'codex-skills'];
 const SKILL_SEEDS = ['anthropics/skills'];
 
-async function crawlSkills() {
-  const hits = await codeSearch('filename:SKILL.md');
-  for (const repo of SKILL_SEEDS) {
-    const tree = await gh(`/repos/${repo}/git/trees/HEAD?recursive=1`).catch(() => ({ tree: [] }));
-    hits.push(...tree.tree.filter((t) => t.path.endsWith('/SKILL.md')).map((t) => ({ repo, path: t.path })));
-  }
-  const uniq = [...new Map(hits.filter((h) => h.path.endsWith('SKILL.md')).map((h) => [`${h.repo}/${h.path}`, h])).values()];
-  const entries = await pool(uniq, 16, async ({ repo, path }) => {
-    const fm = frontmatter(await getText(`https://raw.githubusercontent.com/${repo}/HEAD/${path}`));
-    if (!fm.name || !fm.description) return null;
-    const dir = path.split('/').slice(0, -1).join('/');
-    return { id: `skill:${repo}/${fm.name}`, kind: 'skill', name: fm.name, description: fm.description,
-      source: `https://github.com/${repo}/tree/HEAD/${dir}`, tags: [], stars: 0, updated: '', repo, install: { repo, path: dir } };
+// Repo search caps at 1000 results per query, so split by star range until each slice fits.
+async function reposForTopic(topic, minStars) {
+  const out = [];
+  const go = async (lo, hi) => {
+    const q = encodeURIComponent(`topic:${topic} stars:${hi == null ? `>=${lo}` : `${lo}..${hi}`}`);
+    const first = await gh(`/search/repositories?q=${q}&per_page=100&page=1`); await sleep(2100);
+    if (first.total_count > 1000 && hi !== lo) {
+      const mid = hi == null ? lo * 3 : Math.floor((lo + hi) / 2);
+      await go(lo, mid); await go(mid + 1, hi);
+      return;
+    }
+    out.push(...first.items);
+    for (let page = 2; page <= Math.min(10, Math.ceil(first.total_count / 100)); page++) {
+      out.push(...(await gh(`/search/repositories?q=${q}&per_page=100&page=${page}`)).items); await sleep(2100);
+    }
+  };
+  await go(minStars, null);
+  return out.map((r) => r.full_name);
+}
+
+// Where skills usually live: SKILL.md at the root, in a top-level folder, in skills/<x>/ or .claude/skills/<x>/.
+const TREE = '... on Tree { entries { name type object { ... on Tree { entries { name } } } } }';
+export function skillDirs(repoData) {
+  const dirs = [];
+  const scan = (tree, prefix) => {
+    for (const e of tree?.entries || []) {
+      if (prefix === '' && e.name === 'SKILL.md') dirs.push('');
+      if (e.type === 'tree' && e.object?.entries?.some((c) => c.name === 'SKILL.md')) dirs.push(prefix + e.name);
+    }
+  };
+  scan(repoData.root, ''); scan(repoData.sk, 'skills/'); scan(repoData.csk, '.claude/skills/');
+  return [...new Set(dirs)];
+}
+
+// skills.sh lists its most-installed skills in a sitemap meant for crawlers (its /api/ is off-limits in
+// robots.txt without a Vercel token). We only take repo names from it and read the skills from GitHub.
+export const sitemapRepos = (xml) => [...(xml || '').matchAll(/<loc>https:\/\/(?:www\.)?skills\.sh\/([\w.-]+)\/([\w.-]+)\/[^<]+<\/loc>/g)].map((m) => `${m[1]}/${m[2]}`);
+async function skillsShRepos() {
+  const index = await getText('https://www.skills.sh/sitemap.xml');
+  const repos = new Set();
+  for (const [, url] of (index || '').matchAll(/<loc>([^<]*sitemap-skills[^<]*)<\/loc>/g)) for (const r of sitemapRepos(await getText(url))) repos.add(r);
+  return repos;
+}
+
+export async function crawlSkills(minStars = 10) {
+  const repos = new Set(SKILL_SEEDS);
+  for (const t of SKILL_TOPICS) for (const r of await reposForTopic(t, minStars)) repos.add(r);
+  const extra = new Map(); // explicit SKILL.md folders from code search / full trees, beyond what the tree scan sees
+  const addDir = (repo, dir) => { repos.add(repo); if (!extra.has(repo)) extra.set(repo, []); extra.get(repo).push(dir); };
+  for (const h of await codeSearch('filename:SKILL.md')) addDir(h.repo, h.path.split('/').slice(0, -1).join('/'));
+
+  // skills.sh popularity already vouches for these repos, so they skip the star cutoff and get a full tree listing.
+  const popular = await skillsShRepos().catch((e) => { console.warn(`skills.sh sitemap unavailable: ${e.message}`); return new Set(); });
+  console.log(`skills.sh repos: ${popular.size}`);
+  await pool([...popular], 8, async (repo) => {
+    const t = await gh(`/repos/${repo}/git/trees/HEAD?recursive=1`).catch(() => null); // deleted/renamed repo: skip
+    for (const x of t?.tree || []) if (x.type === 'blob' && /(^|\/)SKILL\.md$/.test(x.path)) addDir(repo, x.path.slice(0, -9).replace(/\/$/, ''));
   });
-  console.log(`skills: ${entries.filter(Boolean).length}`);
-  return entries.filter(Boolean);
+  console.log(`skill repos: ${repos.size}`);
+
+  // 1) stars + skill folders, 20 repos per query
+  const found = []; // { repo, dir, stars, updated }
+  await poolStrict(batchesOf([...repos], 20), 2, async (batch) => {
+    const data = await graphql(`{${batch.map((r, i) => `r${i}: repository(${repoArg(r)}) { stargazerCount pushedAt
+      root: object(expression: "HEAD:") { ${TREE} } sk: object(expression: "HEAD:skills") { ${TREE} } csk: object(expression: "HEAD:.claude/skills") { ${TREE} } }`).join('\n')}}`);
+    batch.forEach((repo, i) => {
+      const d = data[`r${i}`];
+      if (!d || (d.stargazerCount < minStars && !popular.has(repo))) return;
+      for (const dir of new Set([...skillDirs(d), ...(extra.get(repo) || [])])) found.push({ repo, dir, stars: d.stargazerCount, updated: d.pushedAt });
+    });
+  });
+  console.log(`skill folders: ${found.length}`);
+
+  // 2) read each SKILL.md's frontmatter, 40 files per query
+  const entries = [];
+  await poolStrict(batchesOf(found, 40), 3, async (batch) => {
+    const data = await graphql(`{${batch.map((f, i) => `f${i}: repository(${repoArg(f.repo)}) { object(expression: ${JSON.stringify(`HEAD:${f.dir ? `${f.dir}/` : ''}SKILL.md`)}) { ... on Blob { text } } }`).join('\n')}}`);
+    batch.forEach((f, i) => {
+      const fm = frontmatter(data[`f${i}`]?.object?.text);
+      if (!fm.name || !fm.description) return;
+      entries.push({ id: `skill:${f.repo}/${fm.name}`, kind: 'skill', name: fm.name, description: fm.description.slice(0, 300),
+        source: `https://github.com/${f.repo}/tree/HEAD/${f.dir}`, tags: [], stars: f.stars, updated: f.updated, install: { repo: f.repo, path: f.dir } });
+    });
+  });
+  console.log(`skills: ${entries.length}`);
+  return entries;
 }
 
 async function crawlPlugins() {
@@ -124,24 +213,11 @@ async function addStars(entries) {
   for (const e of entries) e.repo ??= /github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?(?:[/#?]|$)/.exec(e.source)?.[1];
   const repos = [...new Set(entries.map((e) => e.repo).filter(Boolean))];
   const meta = new Map();
-  const batches = []; for (let i = 0; i < repos.length; i += 50) batches.push(repos.slice(i, i + 50));
-  let failed = 0;
-  await pool(batches, 2, async (batch) => {
-    const q = batch.map((r, i) => { const [o, n] = r.split('/'); return `r${i}: repository(owner: ${JSON.stringify(o)}, name: ${JSON.stringify(n)}) { stargazerCount pushedAt }`; }).join('\n');
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const res = await fetch('https://api.github.com/graphql', { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'user-agent': 'resync-crawler' }, body: JSON.stringify({ query: `{${q}}` }) });
-      const j = res.ok ? await res.json().catch(() => ({})) : {};
-      // NOT_FOUND (deleted/renamed repo) is a normal per-field error; anything else (rate limit, timeout) means retry.
-      if (j.data && !(j.errors || []).some((e) => e.type !== 'NOT_FOUND')) {
-        batch.forEach((r, i) => j.data[`r${i}`] && meta.set(r, j.data[`r${i}`]));
-        return;
-      }
-      await sleep(10000 * (attempt + 1));
-    }
-    failed++;
+  // A failed batch would zero real stars and silently shrink the catalog, so poolStrict fails the run instead.
+  await poolStrict(batchesOf(repos, 50), 2, async (batch) => {
+    const data = await graphql(`{${batch.map((r, i) => `r${i}: repository(${repoArg(r)}) { stargazerCount pushedAt }`).join('\n')}}`);
+    batch.forEach((r, i) => data[`r${i}`] && meta.set(r, data[`r${i}`]));
   });
-  // A failed batch would zero real stars and silently shrink the catalog; fail the run so yesterday's catalog stays.
-  if (failed) throw new Error(`star lookup failed for ${failed}/${batches.length} batches`);
   for (const e of entries) {
     const m = meta.get(e.repo);
     if (m) { e.stars = m.stargazerCount; e.updated = m.pushedAt || e.updated; }
@@ -158,9 +234,15 @@ const VENDOR_NAMESPACES = new Set(['com.notion', 'app.linear']);
 export function curate(entries, { minStars = 10, perRepo = 5 } = {}) {
   const descCount = {};
   for (const e of entries) descCount[e.description] = (descCount[e.description] || 0) + 1;
-  const repoCount = {}; const byId = new Map();
+  const repoCount = {}; const byId = new Map(); const seenSkill = new Set();
   for (const e of [...entries].sort((a, b) => b.stars - a.stars)) {
     if (!e.description.trim() || byId.has(e.id)) continue;
+    if (e.kind === 'skill') {
+      // Popular skills get copied into hundreds of repos; keep only the most-starred copy.
+      const key = `${e.name}\n${e.description}`.toLowerCase();
+      if (seenSkill.has(key)) continue; // star cutoff already applied in crawlSkills (skills.sh-listed repos are exempt)
+      seenSkill.add(key);
+    }
     if (e.kind === 'mcp') {
       if (descCount[e.description] > 3 || /description of my|^test\b|^todo\b/i.test(e.description)) continue;
       const ns = e.id.slice(4).split('/')[0];
@@ -176,9 +258,9 @@ export function curate(entries, { minStars = 10, perRepo = 5 } = {}) {
 
 async function main() {
   if (!TOKEN) throw new Error('set GITHUB_TOKEN (e.g. GITHUB_TOKEN=$(gh auth token))');
-  const entries = [...await crawlRegistry(), ...await crawlSkills(), ...await crawlPlugins()];
-  await addStars(entries);
-  const list = curate(entries);
+  const others = [...await crawlRegistry(), ...await crawlPlugins()];
+  await addStars(others);
+  const list = curate([...others, ...await crawlSkills()]); // skills come with their stars
   writeFileSync(OUT, JSON.stringify({ generated: new Date().toISOString(), entries: list }));
   console.log(`wrote ${list.length} entries`);
 }
