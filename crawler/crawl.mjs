@@ -64,7 +64,7 @@ async function codeSearch(q) {
   for (let page = 1; page <= 10; page++) {
     const j = await gh(`/search/code?q=${encodeURIComponent(q)}&per_page=100&page=${page}`);
     hits.push(...j.items.map((i) => ({ repo: i.repository.full_name, path: i.path })));
-    if (j.items.length < 100) break;
+    if (!j.items.length) break; // pages are often 1-2 short of per_page mid-results, so only an empty page means done
     await sleep(7000);
   }
   return hits;
