@@ -4,82 +4,233 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>resync — skills, plugins and MCP servers for coding agents</title>
-<meta name="description" content="One catalog of agent skills, Claude Code plugins and MCP servers. Install with one command, or let your agent find them itself.">
+<meta name="description" content="One catalog of agent skills, Claude Code plugins and MCP servers. Set it up once and your agent finds and installs what it needs by itself.">
+<meta name="color-scheme" content="dark">
 <style>
-  :root { --bg:#fafaf9; --fg:#1c1917; --muted:#78716c; --card:#fff; --line:#e7e5e4; --accent:#0d9488; --code:#f5f5f4; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#0c0a09; --fg:#f5f5f4; --muted:#a8a29e; --card:#1c1917; --line:#292524; --accent:#2dd4bf; --code:#292524; } }
+  :root { --bg:#000; --fg:#fff; --dim:#a1a1a1; --faint:#666; --line:#1f1f1f; --box:#0f0f0f; --hover:#0a0a0a;
+    --mono:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace; --sans:system-ui,-apple-system,"Segoe UI",Inter,sans-serif; }
   * { box-sizing:border-box; }
-  body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); }
-  main { max-width:980px; margin:0 auto; padding:48px 20px; }
-  h1 { font-size:40px; margin:0; letter-spacing:-.02em; }
-  .lead { color:var(--muted); font-size:18px; margin:8px 0 24px; max-width:640px; }
-  code { font:13px ui-monospace,SFMono-Regular,Consolas,monospace; background:var(--code); padding:2px 6px; border-radius:4px; }
-  .start { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:32px; }
-  .start code { font-size:15px; padding:10px 14px; }
-  button { font:inherit; cursor:pointer; border:1px solid var(--line); background:var(--card); color:var(--fg); border-radius:6px; padding:6px 12px; }
-  button:hover { border-color:var(--accent); }
-  .bar { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
-  input[type=search] { flex:1; min-width:240px; font:inherit; font-size:16px; padding:10px 14px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); }
-  input:focus-visible, button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
-  .kinds button[aria-pressed=true] { background:var(--accent); border-color:var(--accent); color:var(--bg); }
-  .count { color:var(--muted); font-size:13px; margin:0 0 16px; }
-  ul { list-style:none; padding:0; margin:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(290px,1fr)); gap:12px; }
-  li { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; display:flex; flex-direction:column; gap:8px; min-width:0; }
-  .top { display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
-  .name { font-weight:600; overflow-wrap:anywhere; }
-  .name a { color:inherit; text-decoration:none; } .name a:hover { color:var(--accent); }
-  .meta { color:var(--muted); font-size:12px; white-space:nowrap; }
-  .kind { text-transform:uppercase; letter-spacing:.05em; font-size:11px; color:var(--accent); }
-  .desc { color:var(--muted); font-size:14px; margin:0; flex:1; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
-  .cmd { display:flex; gap:6px; align-items:center; } .cmd code { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .cmd button { padding:3px 8px; font-size:12px; }
+  html { scroll-behavior:smooth; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.55 var(--sans); -webkit-font-smoothing:antialiased; }
+  a { color:inherit; }
+  ::selection { background:var(--fg); color:var(--bg); }
+  :focus-visible { outline:1px solid var(--fg); outline-offset:3px; }
+  .wrap { max-width:1088px; margin:0 auto; padding:0 24px; }
+  .label { font:12px/1 var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--fg); margin:0 0 18px; }
+  .mono { font-family:var(--mono); }
+
+  header.top { display:flex; justify-content:space-between; align-items:center; padding:16px 20px; font-size:14px; }
+  .brand { font:600 15px var(--mono); text-decoration:none; display:flex; align-items:center; gap:10px; }
+  .brand i { width:10px; height:10px; background:var(--fg); display:inline-block; }
+  nav { display:flex; gap:24px; } nav a { color:var(--dim); text-decoration:none; } nav a:hover { color:var(--fg); }
+
+  .hero { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:56px; padding:72px 0 64px; align-items:start; }
+  .word { font:800 clamp(64px,10vw,112px)/.85 var(--mono); letter-spacing:-.06em; margin:0; }
+  .word span { animation:blink 1.1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity:0; } }
+  @media (prefers-reduced-motion: reduce) { .word span { animation:none; } }
+  .tag { font:13px var(--mono); letter-spacing:.08em; text-transform:uppercase; margin:18px 0 0; }
+  .lead { font-size:clamp(20px,2.3vw,28px); line-height:1.35; color:var(--dim); margin:0; letter-spacing:-.01em; }
+  .lead b { color:var(--fg); font-weight:400; }
+
+  .start { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:56px; padding-bottom:88px; }
+  .cmd { display:flex; align-items:center; justify-content:space-between; gap:12px; background:var(--box); border:1px solid var(--line); border-radius:6px; padding:14px 16px; font:14px var(--mono); }
+  .cmd .p { color:var(--faint); margin-right:8px; }
+  .copy { background:none; border:0; color:var(--dim); cursor:pointer; padding:4px; font:12px var(--mono); }
+  .copy:hover { color:var(--fg); }
+  .agents { display:flex; flex-wrap:wrap; gap:10px; }
+  .agents span { font:13px var(--mono); border:1px solid var(--line); border-radius:999px; padding:9px 16px; }
+  .agents span.soon { color:var(--faint); border-style:dashed; }
+
+  section { padding:0 0 96px; }
+  .steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); border-top:1px solid var(--line); }
+  .step { padding:28px 28px 28px 0; border-right:1px solid var(--line); }
+  .step + .step { padding-left:28px; } .step:last-child { border-right:0; }
+  .step .n { font:12px var(--mono); color:var(--faint); }
+  .step h3 { font-size:18px; font-weight:600; margin:14px 0 8px; letter-spacing:-.01em; }
+  .step p { color:var(--dim); margin:0 0 16px; font-size:14px; }
+  .step code { font:13px var(--mono); color:var(--fg); }
+
+  .term { background:var(--box); border:1px solid var(--line); border-radius:8px; overflow:hidden; margin-top:40px; }
+  .term .bar { display:flex; gap:6px; padding:12px 16px; border-bottom:1px solid var(--line); }
+  .term .bar i { width:9px; height:9px; border-radius:50%; background:#2a2a2a; }
+  .term pre { margin:0; padding:20px 22px; font:13px/1.75 var(--mono); color:var(--dim); white-space:pre-wrap; }
+  .term .u { color:var(--fg); } .term .t { color:var(--faint); } .term .ok { color:var(--fg); }
+
+  .cli { width:100%; border-collapse:collapse; font-size:14px; }
+  .cli td { padding:14px 0; border-bottom:1px solid var(--line); vertical-align:top; }
+  .cli tr:first-child td { border-top:1px solid var(--line); }
+  .cli td:first-child { font:13px var(--mono); white-space:nowrap; padding-right:32px; width:1%; }
+  .cli td:last-child { color:var(--dim); }
+
+  .search { display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--fg); padding:10px 0; }
+  .search svg { flex:none; color:var(--dim); }
+  .search input { flex:1; min-width:0; background:none; border:0; color:var(--fg); font:15px var(--mono); outline:none; }
+  .search input::placeholder { color:var(--faint); }
+  kbd { font:12px var(--mono); border:1px solid #333; border-radius:4px; padding:1px 7px; color:var(--dim); }
+  .tabs { display:flex; gap:24px; margin:22px 0 8px; flex-wrap:wrap; }
+  .tabs button { background:none; border:0; border-bottom:1px solid transparent; color:var(--faint); font:13px var(--mono); padding:0 0 6px; cursor:pointer; }
+  .tabs button:hover { color:var(--dim); }
+  .tabs button[aria-pressed=true] { color:var(--fg); border-color:var(--fg); }
+
+  .head, .row { display:grid; grid-template-columns:48px minmax(0,1fr) 80px 80px 64px; gap:16px; align-items:center; }
+  .head { font:12px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--dim); padding:22px 0 14px; border-bottom:1px solid var(--line); }
+  .head .r, .row .r { text-align:right; }
+  ol { list-style:none; margin:0; padding:0; }
+  .row { padding:16px 0; border-bottom:1px solid var(--line); }
+  .row:hover { background:var(--hover); }
+  .rank { font:13px var(--mono); color:var(--faint); }
+  .name { min-width:0; }
+  .name a { font-weight:600; text-decoration:none; } .name a:hover { text-decoration:underline; }
+  .src { font:12px var(--mono); color:var(--faint); margin-left:8px; }
+  .desc { color:var(--dim); font-size:13px; margin:4px 0 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .kind, .stars { font:12px var(--mono); color:var(--dim); }
+  .more { display:block; margin:28px auto 0; background:none; border:1px solid var(--line); color:var(--fg); font:13px var(--mono); padding:10px 20px; border-radius:6px; cursor:pointer; }
+  .more:hover { border-color:var(--fg); }
+  .empty { color:var(--faint); font:14px var(--mono); padding:40px 0; text-align:center; }
+
+  footer { border-top:1px solid var(--line); padding:28px 0 48px; color:var(--faint); font:12px var(--mono); display:flex; justify-content:space-between; gap:24px; flex-wrap:wrap; }
+  footer a { color:var(--dim); text-decoration:none; } footer a:hover { color:var(--fg); }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+
+  @media (max-width:800px) {
+    .hero, .start { grid-template-columns:1fr; gap:32px; } .hero { padding-top:40px; }
+    .steps { grid-template-columns:1fr; } .step, .step + .step { padding:24px 0; border-right:0; border-bottom:1px solid var(--line); }
+    nav a:not(.keep) { display:none; }
+    .head, .row { grid-template-columns:24px minmax(0,1fr) 52px 40px; gap:10px; } .kind, .head .k { display:none; }
+    .src { display:block; margin:2px 0 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .cli td { display:block; border:0; padding:0 0 14px; } .cli td:first-child { padding:14px 0 6px; width:auto; }
+    .cli tr { display:block; border-bottom:1px solid var(--line); } .cli tr:first-child { border-top:1px solid var(--line); } .cli tr:first-child td { border-top:0; }
+  }
 </style>
 </head>
 <body>
-<main>
-  <h1>resync</h1>
-  <p class="lead">Skills, Claude Code plugins and MCP servers in one place — for Claude Code, Codex and OpenCode. Set it up once and your agent finds and installs what it needs by itself.</p>
-  <div class="start"><code>npx resync-sh init</code><button data-copy="npx resync-sh init">Copy</button></div>
+<header class="top">
+  <a class="brand" href="#"><i aria-hidden="true"></i>resync</a>
+  <nav aria-label="Primary">
+    <a href="#how">How it works</a><a href="#cli">CLI</a><a href="#catalog" class="keep">Catalog</a>
+    <a href="https://github.com/invcadm/resync" class="keep">GitHub</a><a href="https://www.npmjs.com/package/resync-sh">npm</a>
+  </nav>
+</header>
 
-  <div class="bar">
-    <input type="search" id="q" placeholder="Search: postgres, figma, pdf, browser…" aria-label="Search the catalog" autofocus>
-    <div class="kinds" role="group" aria-label="Filter by kind">
-      <button data-kind="" aria-pressed="true">All</button><button data-kind="mcp" aria-pressed="false">MCP</button><button data-kind="skill" aria-pressed="false">Skills</button><button data-kind="plugin" aria-pressed="false">Plugins</button>
+<main class="wrap">
+  <div class="hero">
+    <div>
+      <h1 class="word">resync<span aria-hidden="true">_</span></h1>
+      <p class="tag">Every agent capability, one place</p>
+    </div>
+    <p class="lead">Skills, plugins and MCP servers for your coding agent. <b>Set it up once</b> and your agent searches the catalog and installs what it needs by itself. No more hunting through repos and editing config files.</p>
+  </div>
+
+  <div class="start">
+    <div>
+      <h2 class="label">Get started</h2>
+      <div class="cmd"><span><span class="p">$</span>npx resync-sh init</span><button class="copy" data-copy="npx resync-sh init" aria-label="Copy install command">copy</button></div>
+    </div>
+    <div>
+      <h2 class="label">Works with</h2>
+      <div class="agents"><span>Claude Code</span><span>Codex</span><span>OpenCode</span><span class="soon">Cursor · soon</span><span class="soon">Gemini CLI · soon</span></div>
     </div>
   </div>
-  <p class="count" id="count" aria-live="polite">Loading catalog…</p>
-  <ul id="list"></ul>
+
+  <section id="how">
+    <h2 class="label">How it works</h2>
+    <div class="steps">
+      <div class="step"><span class="n">01</span><h3>Connect once</h3><p>Run <code>npx resync-sh init</code>. It finds the agents on your machine and adds the resync MCP server to each one.</p></div>
+      <div class="step"><span class="n">02</span><h3>Just ask</h3><p>Ask for something your agent can't do yet. It searches the catalog with <code>search_catalog</code> instead of telling you it can't.</p></div>
+      <div class="step"><span class="n">03</span><h3>Approve and go</h3><p>The agent shows you the source and what it will run. Say yes and it installs: MCP config, skill folder or plugin.</p></div>
+    </div>
+    <div class="term" role="img" aria-label="Example: the agent finds and installs a Postgres MCP server after the user agrees">
+      <div class="bar" aria-hidden="true"><i></i><i></i><i></i></div>
+<pre><span class="u">› Query my Postgres database for last week's signups</span>
+
+<span class="t">● resync · search_catalog</span>  query: "postgres"
+  Found 3 matches. Top: a Postgres MCP server (★ 2.1k), read-only by default.
+
+<span class="t">● resync · get_entry</span>
+  Runs: npx -y @example/postgres-mcp   Needs: DATABASE_URL
+
+  I can install this into Claude Code. It runs third-party code from the repo above. Install it?
+
+<span class="u">› yes, DATABASE_URL is in my .env</span>
+
+<span class="t">● resync · install</span>
+  <span class="ok">✓ Claude Code: added MCP server "postgres" (user scope)</span>
+  Restart the agent to load it.</pre>
+    </div>
+  </section>
+
+  <section id="cli">
+    <h2 class="label">Or use the CLI</h2>
+    <table class="cli">
+      <tr><td>resync search &lt;words&gt;</td><td>Search everything. Filter with <span class="mono">--kind mcp|skill|plugin</span>.</td></tr>
+      <tr><td>resync install &lt;id&gt;</td><td>Install into every detected agent, or pick with <span class="mono">--agent claude|codex|opencode</span>. Pass API keys with <span class="mono">--env KEY=VALUE</span>.</td></tr>
+      <tr><td>resync list</td><td>What resync has installed, and where.</td></tr>
+      <tr><td>resync init</td><td>Register the MCP server so your agent can do all of the above itself.</td></tr>
+    </table>
+  </section>
+
+  <section id="catalog">
+    <h2 class="label">Catalog</h2>
+    <label class="search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span class="sr">Search the catalog</span>
+      <input type="search" id="q" placeholder="Search skills, plugins, MCP servers..." autocomplete="off">
+      <kbd aria-hidden="true">/</kbd>
+    </label>
+    <div class="tabs" role="group" aria-label="Filter by kind" id="tabs"></div>
+    <div class="head" aria-hidden="true"><span>#</span><span>Name</span><span class="k">Kind</span><span class="r">Stars</span><span></span></div>
+    <ol id="list" aria-live="polite"><li class="empty">Loading catalog…</li></ol>
+    <button class="more" id="more" hidden>Show more</button>
+  </section>
+
+  <footer>
+    <span>Installing an entry runs third-party code. resync does not vet entries; check the source first.</span>
+    <span><a href="https://github.com/invcadm/resync">GitHub</a> · <a href="https://www.npmjs.com/package/resync-sh">npm</a> · <a href="./index.json">index.json</a></span>
+  </footer>
 </main>
+
 <script type="module">
   import { search } from './search.mjs';
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const safeUrl = (u) => (/^https?:\/\//.test(u) ? u : '#');
-  let entries = [], kind = '';
+  const srcLabel = (u) => { try { const x = new URL(u); return x.hostname === 'github.com' ? x.pathname.split('/').slice(1, 3).join('/') : x.hostname; } catch { return ''; } };
+  const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n || ''));
+  const KINDS = [['', 'All'], ['mcp', 'MCP servers'], ['skill', 'Skills'], ['plugin', 'Plugins']];
+  const PAGE = 50;
+  let entries = [], kind = '', shown = PAGE;
+
+  function tabs() {
+    const count = (k) => (k ? entries.filter((e) => e.kind === k).length : entries.length).toLocaleString();
+    $('tabs').innerHTML = KINDS.map(([k, l]) => `<button data-kind="${k}" aria-pressed="${k === kind}">${l} (${count(k)})</button>`).join('');
+  }
 
   function render() {
-    const hits = search(entries, $('q').value, { kind: kind || undefined, limit: 60 });
-    $('count').textContent = `${entries.length.toLocaleString()} entries · showing ${hits.length}`;
-    $('list').innerHTML = hits.map((e) => `<li>
-      <div class="top"><span class="name"><a href="${esc(safeUrl(e.source))}" target="_blank" rel="noopener">${esc(e.name)}</a></span><span class="meta">${e.stars ? `★ ${e.stars.toLocaleString()}` : ''}</span></div>
+    const hits = search(entries, $('q').value, { kind: kind || undefined, limit: shown + 1 });
+    $('more').hidden = hits.length <= shown;
+    $('list').innerHTML = hits.slice(0, shown).map((e, i) => `<li class="row">
+      <span class="rank">${i + 1}</span>
+      <div class="name"><a href="${esc(safeUrl(e.source))}" target="_blank" rel="noopener">${esc(e.name)}</a><span class="src">${esc(srcLabel(e.source))}</span>
+        <p class="desc" title="${esc(e.description)}">${esc(e.description)}</p></div>
       <span class="kind">${esc(e.kind)}</span>
-      <p class="desc">${esc(e.description)}</p>
-      <div class="cmd"><code title="${esc(e.id)}">resync install ${esc(e.id)}</code><button data-copy="resync install ${esc(e.id)}">Copy</button></div>
-    </li>`).join('');
+      <span class="stars r">${e.stars ? `★ ${fmt(e.stars)}` : ''}</span>
+      <button class="copy r" data-copy="resync install ${esc(e.id)}" aria-label="Copy install command for ${esc(e.name)}">copy</button>
+    </li>`).join('') || '<li class="empty">No matches. Try fewer words.</li>';
   }
 
   document.addEventListener('click', (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
-    if (b.dataset.copy) { navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1200); }
-    if (b.dataset.kind !== undefined) {
-      kind = b.dataset.kind;
-      document.querySelectorAll('[data-kind]').forEach((x) => x.setAttribute('aria-pressed', x === b));
-      render();
-    }
+    if (b.dataset.copy) { navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'copied'; setTimeout(() => (b.textContent = 'copy'), 1200); }
+    if (b.dataset.kind !== undefined) { kind = b.dataset.kind; shown = PAGE; tabs(); render(); }
+    if (b.id === 'more') { shown += PAGE; render(); }
   });
-  $('q').addEventListener('input', render);
-  try { entries = (await (await fetch('./index.json')).json()).entries; render(); }
-  catch { $('count').textContent = 'Could not load the catalog.'; }
+  $('q').addEventListener('input', () => { shown = PAGE; render(); });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === '/' && document.activeElement !== $('q')) { ev.preventDefault(); $('q').focus(); }
+  });
+  try { entries = (await (await fetch('./index.json')).json()).entries; tabs(); render(); }
+  catch { $('list').innerHTML = '<li class="empty">Could not load the catalog.</li>'; }
 </script>
 </body>
 </html>
