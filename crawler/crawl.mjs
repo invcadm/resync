@@ -119,18 +119,29 @@ async function crawlPlugins() {
   return out;
 }
 
-// Stars + last push via GraphQL, 100 repos per query.
+// Stars + last push via GraphQL, 50 repos per query.
 async function addStars(entries) {
   for (const e of entries) e.repo ??= /github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?(?:[/#?]|$)/.exec(e.source)?.[1];
   const repos = [...new Set(entries.map((e) => e.repo).filter(Boolean))];
   const meta = new Map();
-  const batches = []; for (let i = 0; i < repos.length; i += 100) batches.push(repos.slice(i, i + 100));
-  await pool(batches, 4, async (batch) => {
+  const batches = []; for (let i = 0; i < repos.length; i += 50) batches.push(repos.slice(i, i + 50));
+  let failed = 0;
+  await pool(batches, 2, async (batch) => {
     const q = batch.map((r, i) => { const [o, n] = r.split('/'); return `r${i}: repository(owner: ${JSON.stringify(o)}, name: ${JSON.stringify(n)}) { stargazerCount pushedAt }`; }).join('\n');
-    const res = await fetch('https://api.github.com/graphql', { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'user-agent': 'resync-crawler' }, body: JSON.stringify({ query: `{${q}}` }) });
-    const data = (await res.json()).data || {}; // missing/renamed repos come back null alongside errors
-    batch.forEach((r, i) => data[`r${i}`] && meta.set(r, data[`r${i}`]));
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const res = await fetch('https://api.github.com/graphql', { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'user-agent': 'resync-crawler' }, body: JSON.stringify({ query: `{${q}}` }) });
+      const j = res.ok ? await res.json().catch(() => ({})) : {};
+      // NOT_FOUND (deleted/renamed repo) is a normal per-field error; anything else (rate limit, timeout) means retry.
+      if (j.data && !(j.errors || []).some((e) => e.type !== 'NOT_FOUND')) {
+        batch.forEach((r, i) => j.data[`r${i}`] && meta.set(r, j.data[`r${i}`]));
+        return;
+      }
+      await sleep(10000 * (attempt + 1));
+    }
+    failed++;
   });
+  // A failed batch would zero real stars and silently shrink the catalog; fail the run so yesterday's catalog stays.
+  if (failed) throw new Error(`star lookup failed for ${failed}/${batches.length} batches`);
   for (const e of entries) {
     const m = meta.get(e.repo);
     if (m) { e.stars = m.stargazerCount; e.updated = m.pushedAt || e.updated; }
